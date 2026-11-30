@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
+const ITEMS_PER_PAGE = 20;
+
 function CandidatesList() {
     const navigate = useNavigate();
     const { recruitmentId } = useParams();
@@ -16,6 +18,8 @@ function CandidatesList() {
     const [loading, setLoading] = useState(true);
     const [selectedApp, setSelectedApp] = useState(null);
     const [documents, setDocuments] = useState({});
+    const [currentPage, setCurrentPage] = useState(1);
+    const [isPrinting, setIsPrinting] = useState(false);
 
     useEffect(() => {
         const fetchApplications = async () => {
@@ -58,6 +62,32 @@ function CandidatesList() {
 
         fetchApplications();
     }, [recruitmentId]);
+
+    // Reset strony do 1 przy zmianie filtra lub rekrutacji
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [filterMode, recruitmentId]);
+
+    // Nasłuchiwanie drukowania, aby wydrukować pełną listę
+    useEffect(() => {
+        const handleBeforePrint = () => setIsPrinting(true);
+        const handleAfterPrint = () => setIsPrinting(false);
+
+        window.addEventListener('beforeprint', handleBeforePrint);
+        window.addEventListener('afterprint', handleAfterPrint);
+
+        return () => {
+            window.removeEventListener('beforeprint', handleBeforePrint);
+            window.removeEventListener('afterprint', handleAfterPrint);
+        };
+    }, []);
+
+    const handlePrint = () => {
+        setIsPrinting(true);
+        setTimeout(() => {
+            window.print();
+        }, 50);
+    };
 
     const handleDocumentStatusChange = async (appId, docId, newStatus) => {
         try {
@@ -126,6 +156,15 @@ function CandidatesList() {
         return true;
     });
 
+    const totalPages = Math.max(1, Math.ceil(displayedApplications.length / ITEMS_PER_PAGE));
+    const safeCurrentPage = Math.min(currentPage, totalPages);
+    const startIndex = (safeCurrentPage - 1) * ITEMS_PER_PAGE;
+
+    // Podczas drukowania renderujemy wszystkich kandydatów z aktualnego filtra, na ekranie – wycinek strony
+    const visibleApplications = isPrinting
+        ? displayedApplications
+        : displayedApplications.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+
     const handleFilterChange = (mode) => {
         if (mode === 'all') {
             setSearchParams({}, { replace: true });
@@ -150,11 +189,58 @@ function CandidatesList() {
 
     return (
         <div className="candidates-container">
-            <div style={{ textAlign: 'left', marginBottom: '15px' }}>
+            <style>{`
+                @media print {
+                    body * {
+                        visibility: hidden;
+                    }
+                    .candidates-container,
+                    .candidates-container * {
+                        visibility: visible;
+                    }
+                    .candidates-container {
+                        position: absolute;
+                        left: 0;
+                        top: 0;
+                        width: 100%;
+                        margin: 0;
+                        padding: 0;
+                    }
+                    .no-print,
+                    .col-actions {
+                        display: none !important;
+                    }
+                    .candidates-table-card {
+                        box-shadow: none !important;
+                        border: none !important;
+                    }
+                    .candidates-table {
+                        width: 100% !important;
+                        border-collapse: collapse;
+                    }
+                    .candidates-table th,
+                    .candidates-table td {
+                        border-bottom: 1px solid #d9d9d9 !important;
+                        padding: 8px !important;
+                        color: #000 !important;
+                    }
+                    .candidates-table td span {
+                        background-color: transparent !important;
+                        border: none !important;
+                        border-radius: 0 !important;
+                        padding: 0 !important;
+                        color: #000 !important;
+                        font-weight: normal !important;
+                    }
+                }
+            `}</style>
+
+            <div className="no-print" style={{ textAlign: 'left', marginBottom: '15px' }}>
                 <button onClick={() => navigate(-1)} className="back-button">
                     Powrót do listy rekrutacji
                 </button>
             </div>
+
             <div style={{
                 display: 'flex',
                 justifyContent: 'space-between',
@@ -172,13 +258,13 @@ function CandidatesList() {
                             {getHeaderTitle()}
                             <span style={{ color: '#1890ff' }}>{recruitmentName}</span>
                         </h1>
-                        <p style={{ margin: 0, color: '#8c8c8c', fontSize: '14px' }}>
-                            Wyświetlono: {displayedApplications.length} z {applications.length} kandydatów
+                        <p className="no-print" style={{ margin: 0, color: '#8c8c8c', fontSize: '14px' }}>
+                            Wyświetlono: {visibleApplications.length} z {displayedApplications.length} kandydatów
                         </p>
                     </div>
                 </div>
 
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <div className="no-print" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                     {isRecruitmentClosed && (
                         <>
                             <button
@@ -235,11 +321,12 @@ function CandidatesList() {
                         padding: '10px 20px',
                         borderRadius: '8px',
                         cursor: 'pointer'
-                    }} onClick={() => window.print()}>
+                    }} onClick={handlePrint}>
                         🖨️ Drukuj listę
                     </button>
                 </div>
             </div>
+
             <div className="candidates-table-card">
                 <table className="candidates-table">
                     <thead>
@@ -250,12 +337,13 @@ function CandidatesList() {
                             <th style={{ textAlign: 'center' }}>Punkty</th>
                             <th style={{ textAlign: 'center' }}>Dokumenty</th>
                             <th style={{ textAlign: 'center' }}>Status</th>
-                            <th style={{ textAlign: 'center' }}>Akcje</th>
+                            <th className="no-print" style={{ textAlign: 'center' }}>Akcje</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {displayedApplications.map((app, index) => {
+                        {visibleApplications.map((app, index) => {
                             const docStatus = getGeneralDocumentsStatus(app.id);
+                            const rankNumber = isPrinting ? index + 1 : startIndex + index + 1;
 
                             return (
                                 <tr key={app.id} className="table-row-hover">
@@ -267,7 +355,7 @@ function CandidatesList() {
                                             textAlign: 'center'
                                         }}
                                     >
-                                        {index + 1}
+                                        {rankNumber}
                                     </td>
 
                                     <td style={{ fontWeight: '500' }}>
@@ -336,7 +424,7 @@ function CandidatesList() {
                             );
                         })}
 
-                        {displayedApplications.length === 0 && (
+                        {visibleApplications.length === 0 && (
                             <tr>
                                 <td
                                     colSpan="7"
@@ -352,9 +440,61 @@ function CandidatesList() {
                         )}
                     </tbody>
                 </table>
+
+                {/* Pasek paginacji widoczny tylko gdy stron jest więcej niż 1 i nie trwa drukowanie */}
+                {totalPages > 1 && (
+                    <div className="no-print" style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '16px 20px',
+                        borderTop: '1px solid #f0f0f0',
+                        flexWrap: 'wrap',
+                        gap: '10px'
+                    }}>
+                        <span style={{ color: '#8c8c8c', fontSize: '13px' }}>
+                            Strona <strong>{safeCurrentPage}</strong> z <strong>{totalPages}</strong> (po {ITEMS_PER_PAGE} na stronę)
+                        </span>
+
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                                disabled={safeCurrentPage === 1}
+                                style={{
+                                    padding: '6px 14px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #d9d9d9',
+                                    backgroundColor: safeCurrentPage === 1 ? '#f5f5f5' : '#fff',
+                                    color: safeCurrentPage === 1 ? '#bfbfbf' : '#262626',
+                                    cursor: safeCurrentPage === 1 ? 'not-allowed' : 'pointer',
+                                    fontWeight: '500'
+                                }}
+                            >
+                                ← Poprzednia
+                            </button>
+
+                            <button
+                                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                                disabled={safeCurrentPage === totalPages}
+                                style={{
+                                    padding: '6px 14px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #d9d9d9',
+                                    backgroundColor: safeCurrentPage === totalPages ? '#f5f5f5' : '#fff',
+                                    color: safeCurrentPage === totalPages ? '#bfbfbf' : '#262626',
+                                    cursor: safeCurrentPage === totalPages ? 'not-allowed' : 'pointer',
+                                    fontWeight: '500'
+                                }}
+                            >
+                                Następna →
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
+
             {selectedApp && (
-                <div style={{
+                <div className="no-print" style={{
                     position: 'fixed', top: 0, left: 0, width: '100vw', height: '100vh',
                     backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 2000
                 }}>
@@ -378,6 +518,7 @@ function CandidatesList() {
                             <p style={{ margin: '5px 0' }}><strong>Numer telefonu:</strong> {selectedApp.candidate.phoneNumber}</p>
                             <p style={{ margin: '5px 0' }}><strong>Status aplikacji:</strong> {selectedApp.status}</p>
                         </div>
+
                         <div style={{ border: '1px solid #1890ff', borderRadius: '8px', padding: '20px', backgroundColor: '#e6f7ff' }}>
                             <h4 style={{ margin: '0 0 15px 0', color: '#1890ff', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                 📂 Zarządzanie dokumentami
@@ -424,6 +565,7 @@ function CandidatesList() {
                                 </tbody>
                             </table>
                         </div>
+
                         <div style={{ marginTop: '25px', textAlign: 'right' }}>
                             <button
                                 onClick={() => setSelectedApp(null)}
